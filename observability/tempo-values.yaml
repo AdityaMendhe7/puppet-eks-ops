@@ -1,6 +1,10 @@
 fullnameOverride: tempo
 tempo:
   reportingEnabled: false
+  memBallastSizeMbs: 0
+  extraVolumeMounts:
+    - name: tempo-data
+      mountPath: /var/tempo
   resources:
     requests:
       cpu: 100m
@@ -24,3 +28,6 @@ tempo:
           endpoint: "0.0.0.0:4318"
 persistence:
   enabled: false
+extraVolumes:
+  - name: tempo-data
+    emptyDir: {}
