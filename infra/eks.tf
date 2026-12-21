@@ -57,7 +57,7 @@ resource "aws_iam_role" "nodes" {
 }
 
 resource "aws_iam_role_policy_attachment" "nodes" {
-  for_each = toset(["AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "AmazonEC2ContainerRegistryReadOnly"])
+  for_each   = toset(["AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "AmazonEC2ContainerRegistryReadOnly"])
   role       = aws_iam_role.nodes.name
   policy_arn = "arn:aws:iam::aws:policy/${each.value}"
 }
@@ -72,10 +72,13 @@ resource "aws_eks_node_group" "main" {
   scaling_config {
     desired_size = 2
     min_size     = 2
-    max_size     = 4
+    max_size     = var.enable_cluster_scale_out ? 4 : 2
   }
   update_config {
     max_unavailable = 1
+  }
+  lifecycle {
+    ignore_changes = [scaling_config[0].desired_size]
   }
   depends_on = [aws_iam_role_policy_attachment.nodes, aws_route_table_association.private]
 }

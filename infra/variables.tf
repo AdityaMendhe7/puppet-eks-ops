@@ -17,6 +17,50 @@ variable "environment" {
   default = "dev"
 }
 
+variable "owner" {
+  type    = string
+  default = "platform"
+}
+
+variable "cost_center" {
+  type    = string
+  default = "portfolio"
+}
+
+variable "enable_cluster_scale_out" {
+  description = "Allow two extra t3.medium workers. About $0.0416 per worker hour in us-east-1, plus EBS."
+  type        = bool
+  default     = false
+}
+
+variable "enable_alb" {
+  description = "Create a public ALB. About $0.0225/hour plus LCU and IPv4 charges."
+  type        = bool
+  default     = false
+}
+
+variable "enable_nlb" {
+  description = "Create an internal NLB. About $0.0225/hour plus NLCU charges."
+  type        = bool
+  default     = false
+}
+
+variable "alb_domain" {
+  description = "DNS hostname for the ALB HTTPS listener."
+  type        = string
+  default     = ""
+}
+
+variable "alb_certificate_arn" {
+  description = "Regional ACM certificate ARN for the ALB. Set alb_domain when provided."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.alb_certificate_arn == "" || var.alb_domain != ""
+    error_message = "Set alb_domain when using an ACM certificate."
+  }
+}
+
 variable "admin_cidrs" {
   description = "Trusted public CIDRs allowed to reach the EKS API, e.g. your public IP /32."
   type        = list(string)

@@ -11,6 +11,13 @@ terraform {
 provider "aws" {
   region = var.region
   default_tags {
-    tags = { Project = var.name, Environment = var.environment, ManagedBy = "Terraform" }
+    tags = {
+      Project     = var.name
+      Env         = var.environment
+      Environment = var.environment
+      Owner       = var.owner
+      CostCenter  = var.cost_center
+      ManagedBy   = "Terraform"
+    }
   }
 }

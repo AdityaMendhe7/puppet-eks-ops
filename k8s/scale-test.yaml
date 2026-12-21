@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: capacity-test
+  namespace: release-ops
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: capacity-test
+  template:
+    metadata:
+      labels:
+        app: capacity-test
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reservation
+          image: registry.k8s.io/pause:3.10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "1"
+              memory: 32Mi
+            limits:
+              cpu: "1"
+              memory: 32Mi

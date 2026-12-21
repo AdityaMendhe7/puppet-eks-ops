@@ -168,6 +168,8 @@ Check the AWS identity, region, EKS access entry and the operator's current publ
 
 ## Teardown
 
+If Phase 1 is installed, follow its teardown procedure below before deleting the namespace or cluster.
+
 Remove any additional Kubernetes resources that create AWS load balancers before destroying infrastructure. Review the destroy plan and confirm only the intended environment is targeted:
 
 ```bash
@@ -185,3 +187,149 @@ After deploying and demonstrating the system, describe the work accurately:
 > Built a Terraform provisioned AWS EKS platform with private worker nodes, an OIDC authenticated ECR delivery pipeline, and Puppet driven EC2 configuration reconciliation. Implemented Kubernetes rolling deployments, health probes, resource controls and rollback runbooks.
 
 Be ready to explain why Puppet manages the host while Kubernetes manages containers, how the OIDC trust is scoped, how a failed rollout is diagnosed, and how you would replace the shared NAT and single host for higher availability.
+
+## Phase roadmap
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Scaling and load balancing | Code ready for deployment verification |
+| 2 | OpenTelemetry, Alloy, Prometheus and Grafana | Planned |
+| 3 | WireGuard and private access | Planned |
+| 4 | Puppet roles, Linux hardening and Packer | Planned |
+| 5 | CodePipeline and CodeBuild | Planned |
+| 6 | GPU workloads on EKS and EC2 | Planned |
+| 7 | Lambda and cost automation | Planned |
+| 8 | Incident drills and final documentation | Planned |
+
+## Phase 1 — Scaling and load balancing
+
+```mermaid
+flowchart LR
+  Client --> ALB[Optional public ALB]
+  VPCClient[VPC client] --> NLB[Optional internal NLB]
+  ALB --> Service[Release API service]
+  NLB --> Pods[Release API pods]
+  Service --> Pods
+  Metrics[Metrics server] --> HPA[CPU HPA]
+  HPA --> Pods
+  Pods -->|Pending pods| CA[Cluster Autoscaler]
+  CA --> ASG[Worker group]
+  Controller[AWS Load Balancer Controller] --> ALB
+  Controller --> NLB
+```
+
+The HPA targets 60% of requested CPU with 2 to 12 replicas. Cluster Autoscaler discovers the managed node group's Auto Scaling group and can add workers when pods cannot be scheduled. Terraform leaves the desired worker count to the autoscaler. The sample uses IRSA roles scoped to the controller service accounts and restricts scaling permissions to the tagged group.
+
+An ALB handles HTTP routing and supports TLS termination with an ACM certificate in the cluster region. This example uses pod IP targets and an HTTP health check on `/healthz`. Without a certificate the opt-in ALB listens on HTTP and limits inbound access to `admin_cidrs`. For HTTPS, set `alb_domain` and `alb_certificate_arn`, then point DNS at the ALB. The HTTP listener redirects to HTTPS.
+
+An NLB handles TCP traffic and can serve clients that need a stable network endpoint. The optional NLB is internal, uses pod IP targets and checks `/healthz` over HTTP. Its source range is the VPC CIDR. Reach it from the VPC, for example through the SSM operations host.
+
+### Install
+
+Use Terraform, AWS CLI, Helm 3, kubectl and Python 3. Start with the provisioning and application deployment instructions above. The example targets Kubernetes 1.35 and Cluster Autoscaler 1.35. Check the [autoscaler compatibility guidance](https://github.com/kubernetes/autoscaler/tree/master/cluster-autoscaler) before changing Kubernetes versions. For another minor version, set `CA_IMAGE_TAG` to a published matching autoscaler image tag when running the install script.
+
+In `infra/terraform.tfvars`, enable only the options you intend to use. The defaults keep extra workers and both load balancers off.
+
+```hcl
+enable_cluster_scale_out = true
+enable_alb               = true
+enable_nlb               = true
+```
+
+```bash
+terraform -chdir=infra fmt -check -recursive
+terraform -chdir=infra validate
+terraform -chdir=infra plan -out=phase1.tfplan
+terraform -chdir=infra apply phase1.tfplan
+aws eks update-kubeconfig --region "$(terraform -chdir=infra output -raw region)" --name "$(terraform -chdir=infra output -raw cluster_name)"
+bash scripts/install-phase1.sh
+```
+
+The install script checks the current cluster endpoint, installs pinned Helm charts and applies the HPA. It creates the ingress and TCP service for enabled options. To turn either off, delete its Kubernetes resource and wait for AWS to remove the load balancer before disabling the option. Existing installations of these controllers need a migration plan to avoid conflicting Helm releases. Review [controller upgrade instructions](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/deploy/installation/) when upgrading chart versions or CRDs.
+
+The controller IAM policy is vendored from the [v3.8.0 upstream release](https://github.com/kubernetes-sigs/aws-load-balancer-controller/blob/v3.8.0/docs/install/iam_policy.json). Update the policy and chart together. Keep an existing cluster on its current supported version when upgrading this project.
+
+### Verification
+
+Run these commands after deploying the release API and installing Phase 1.
+
+```bash
+kubectl -n kube-system rollout status deployment/metrics-server
+kubectl -n kube-system get deployments
+kubectl -n release-ops get hpa,pods,svc,ingress
+kubectl -n release-ops top pods
+kubectl -n kube-system logs deployment/cluster-autoscaler --tail=80
+```
+
+Expected results include available controller deployments, CPU values from `top`, and an HPA with a CPU target of 60%. Enabled load balancers should eventually show hostnames in the ingress or service output. Check controller logs if the address stays pending.
+
+```bash
+kubectl -n kube-system logs deployment/aws-load-balancer-controller --tail=80
+kubectl -n release-ops get ingress release-api
+kubectl -n release-ops get service release-api-tcp
+```
+
+For a CPU exercise, install [hey](https://github.com/rakyll/hey) and use the ALB URL when enabled. Alternatively, port-forward the service and use `http://localhost:8080/`. Port forwarding selects one pod and may not produce enough average CPU to scale. Temporarily lower the target for the exercise and restore it afterward.
+
+```bash
+kubectl -n release-ops patch hpa release-api --type merge -p '{"spec":{"metrics":[{"type":"Resource","resource":{"name":"cpu","target":{"type":"Utilization","averageUtilization":1}}}]}}'
+# In another terminal, with port-forward running or using the ALB URL
+hey -z 5m -c 100 http://localhost:8080/
+kubectl -n release-ops get hpa -w
+# Stop the watch, then restore the configured target
+kubectl apply -f k8s/hpa.yaml
+```
+
+To demonstrate node scaling deterministically, enable worker scale-out and apply the CPU reservation workload. It requests one CPU per pod and runs four replicas. This exercise can launch two additional billable workers.
+
+```bash
+kubectl apply -f k8s/scale-test.yaml
+kubectl -n release-ops get pods -l app=capacity-test -w
+# In another terminal
+kubectl get nodes
+kubectl -n kube-system logs deployment/cluster-autoscaler --tail=100
+kubectl -n release-ops delete deployment capacity-test
+kubectl get nodes -w
+```
+
+Expect pending pods when capacity is insufficient, followed by new ready nodes if EC2 capacity and quotas allow. After removing the workload, eligible empty nodes can scale in after the autoscaler delay. This may take more than ten minutes. HPA scale-in also waits for its five minute stabilization window.
+
+Capture the HPA before and during load, node counts and autoscaler logs during scale-out and scale-in, and the ingress and TCP service hostnames when enabled. Record the actual results and timestamps.
+
+### Cost and security
+
+Illustrative US East pricing in USD, excluding traffic, taxes and discounts. Check the [EKS](https://aws.amazon.com/eks/pricing/), [EC2](https://aws.amazon.com/ec2/pricing/on-demand/), [ELB](https://aws.amazon.com/elasticloadbalancing/pricing/) and [VPC](https://aws.amazon.com/vpc/pricing/) pricing pages for current rates.
+
+| Resource | Approximate hourly cost | Control |
+| --- | --- | --- |
+| EKS control plane | $0.10 in standard support | Destroy cluster when finished |
+| Additional t3.medium worker | $0.0416 each plus EBS | `enable_cluster_scale_out` defaults to false |
+| Public ALB | $0.0225 plus LCU and public IPv4 charges | `enable_alb` defaults to false |
+| Internal NLB | $0.0225 plus NLCU charges | `enable_nlb` defaults to false |
+| Existing NAT gateway | Hourly and per GB charges | Single gateway in the base infrastructure |
+
+The public ALB uses the operator CIDRs. Prefer ACM and HTTPS for any sustained use. The NLB stays in private subnets. Kubernetes controllers use separate IAM roles. CPU autoscaling uses resource metrics. A custom Prometheus metric is planned with the observability work in Phase 2.
+
+### Phase 1 teardown
+
+Remove the capacity test and load balancers while the controller is still running. The uninstall script waits for load balancer finalizers, removes the HPA and uninstalls the three Helm releases.
+
+```bash
+kubectl -n release-ops delete deployment capacity-test --ignore-not-found
+bash scripts/uninstall-phase1.sh
+kubectl -n release-ops get ingress,svc
+kubectl get nodes
+```
+
+Confirm AWS has deleted the load balancers. If workers are still above two, wait for scale-in or use the EKS node group scaling configuration to return the desired size to two before reducing the maximum. Set all three options to false and review the Terraform plan. For full teardown, continue with the earlier Teardown section.
+
+### Verification limits
+
+Local Terraform formatting and validation passed. The autoscaler and load balancer controller charts rendered locally with example values. Shell syntax and the new YAML files were also checked. AWS provisioning, Helm installation, load balancing and live scaling still require verification in your account. The verification outputs above describe expected results.
+
+### Final cost check
+
+- Confirm the ALB and NLB are absent in EC2 Load Balancers.
+- Confirm the worker group, EC2 operations host, NAT gateway and associated Elastic IP are gone after full teardown.
+- Check EBS volumes, CloudWatch logs, ECR images and the separately managed state bucket for retained charges.
+- Review Cost Explorer after billing data arrives.

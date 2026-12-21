@@ -4,4 +4,7 @@ environment        = "dev"
 # Replace with your public IPv4 address followed by /32.
 admin_cidrs        = ["203.0.113.10/32"]
 # Select a version in standard support in your region.
-kubernetes_version = "1.36"
+kubernetes_version = "1.35"
+enable_cluster_scale_out = false
+enable_alb               = false
+enable_nlb               = false

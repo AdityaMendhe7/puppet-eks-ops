@@ -4,7 +4,6 @@ metadata:
   name: release-api
   namespace: release-ops
 spec:
-  replicas: 2
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
