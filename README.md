@@ -386,6 +386,25 @@ Open [Grafana](http://localhost:3000) and sign in as `admin`. Open the Release O
 
 ### Verify
 
+### Live verification record
+
+On 2026-12-21, Phase 2 was deployed to the development EKS cluster in Sydney. The Release API image was published directly to ECR with tag `601af9885b63531a15eb50e92d3deb4599007720`. The GitHub Actions build passed and its publish job was skipped because the AWS workflow variables were unconfigured.
+
+| Check | Observed result |
+| --- | --- |
+| Release API rollout | 2 of 2 replicas ready |
+| Monitoring releases | Alloy, Prometheus, Grafana and Tempo ready |
+| EKS node scrapes | 2 healthy nodes |
+| Puppet host scrape | Healthy |
+| Application telemetry | Request counter samples and 20 traces returned |
+| HPA metrics | 2 current replicas |
+| Grafana | Release Operations dashboard found by UID |
+| Prometheus rules | ReleaseApiHighErrorRate, PodCrashLooping and NodeNotReady loaded |
+
+This was a development verification with ephemeral monitoring storage. Alert notification routing and automated AWS image publishing remain unconfigured.
+
+### Verification commands
+
 ```bash
 kubectl -n monitoring get pods
 kubectl -n release-ops get hpa,pods
