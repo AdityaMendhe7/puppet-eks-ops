@@ -11,6 +11,14 @@ The Release API exposes health, readiness and metrics endpoints. Kubernetes mana
 - **Operations** — Puppet runs on a systemd timer, Kubernetes manages replicas, and Prometheus evaluates alert rules.
 - **Evidence** — The [live verification record](#live-verification-record) lists the checks performed on the Sydney development cluster.
 
+### Grafana screenshots
+
+These screenshots use the repository's dashboard in a local Grafana demo with synthetic Prometheus metrics. They illustrate the panels and are separate from the [live verification results](#live-verification-record).
+
+![Grafana application panels with synthetic request, error, latency and replica metrics](docs/images/grafana-application-demo.png)
+
+![Grafana infrastructure panels with synthetic node and Puppet host metrics](docs/images/grafana-infrastructure-demo.png)
+
 ### Grafana dashboard
 
 The [Release Operations dashboard](observability/dashboards/release-ops.json) includes request rate, server error rate, p95 latency, HPA replicas, node CPU and memory, and Puppet host availability. The error-rate panel has no samples when no 5xx responses have been recorded. The [live verification record](#live-verification-record) confirms the dashboard was provisioned and telemetry was received.
