@@ -250,7 +250,7 @@ kubectl -n kube-system rollout status deployment/metrics-server
 kubectl -n kube-system get deployments
 kubectl -n release-ops get hpa,pods,svc,ingress
 kubectl -n release-ops top pods
-kubectl -n kube-system logs deployment/cluster-autoscaler --tail=80
+kubectl -n kube-system logs deployment/cluster-autoscaler-aws-cluster-autoscaler --tail=80
 ```
 
 Expected results include available controller deployments, CPU values from `top`, and an HPA with a CPU target of 60%. Enabled load balancers should eventually show hostnames in the ingress or service output. Check controller logs if the address stays pending.
@@ -279,7 +279,7 @@ kubectl apply -f k8s/scale-test.yaml
 kubectl -n release-ops get pods -l app=capacity-test -w
 # In another terminal
 kubectl get nodes
-kubectl -n kube-system logs deployment/cluster-autoscaler --tail=100
+kubectl -n kube-system logs deployment/cluster-autoscaler-aws-cluster-autoscaler --tail=100
 kubectl -n release-ops delete deployment capacity-test
 kubectl get nodes -w
 ```
