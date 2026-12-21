@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y puppet
+install -d -m 0750 /etc/puppet-ops
+cat > /etc/puppet-ops/site.pp <<'PUPPET_MANIFEST'
+${manifest}
+PUPPET_MANIFEST
+chmod 0640 /etc/puppet-ops/site.pp
+cat > /etc/systemd/system/puppet-ops.service <<'UNIT'
+[Unit]
+Description=Apply operations host Puppet catalog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/puppet apply --detailed-exitcodes /etc/puppet-ops/site.pp
+SuccessExitStatus=2
+UNIT
+cat > /etc/systemd/system/puppet-ops.timer <<'UNIT'
+[Unit]
+Description=Reconcile operations host configuration
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now puppet-ops.timer
+systemctl start puppet-ops.service

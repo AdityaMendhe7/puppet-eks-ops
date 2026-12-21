@@ -1,0 +1,9 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+infra/backend.hcl
+.kube/
+__pycache__/
+*.pyc
