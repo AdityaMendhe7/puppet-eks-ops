@@ -91,7 +91,7 @@ In GitHub repository **Settings → Secrets and variables → Actions → Variab
 | `AWS_REGION` | Terraform region output |
 | `ECR_URL` | Terraform `ecr_url` output |
 
-Push this directory as the root of a GitHub repository. Pull requests build the image; pushes to `main` build and publish it under the full commit SHA. Re-running a successful publish for the same SHA may fail because tags are immutable. Deploy the published SHA using the command below from an authorized operator machine. The workflow does not automatically deploy to the cluster.
+Push this directory as the root of a GitHub repository. Pull requests build the image; pushes to `main` build and publish it under the full commit SHA when all three AWS variables are configured. Until then, the publishing job is skipped and the build summary explains how to enable it. Re-running a successful publish for the same SHA may fail because tags are immutable. Deploy the published SHA using the command below from an authorized operator machine. The workflow does not automatically deploy to the cluster.
 
 ### Deploy a published image
 
