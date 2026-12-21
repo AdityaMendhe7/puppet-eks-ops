@@ -2,8 +2,11 @@ import json
 import os
 import signal
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+
+import telemetry
 
 requests_total = 0
 lock = threading.Lock()
@@ -12,8 +15,18 @@ version = os.environ.get("RELEASE_VERSION", "dev")
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        global requests_total
         path = urlsplit(self.path).path
+        route = path if path in ("/", "/healthz", "/readyz", "/metrics") else "other"
+        started = time.monotonic()
+        status = 500
+        with telemetry.request_span(route) as span:
+            try:
+                status = self.serve_request(path)
+            finally:
+                telemetry.record(span, route, status, time.monotonic() - started)
+
+    def serve_request(self, path):
+        global requests_total
         with lock:
             requests_total += 1
             count = requests_total
@@ -32,6 +45,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
         print(json.dumps({"event": "request", "status": status}), flush=True)
+        return status
 
     def log_message(self, format, *args):
         pass

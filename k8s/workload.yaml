@@ -34,6 +34,9 @@ spec:
       containers:
         - name: release-api
           image: IMAGE_PLACEHOLDER
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://alloy.monitoring.svc.cluster.local:4318
           ports:
             - name: http
               containerPort: 8080

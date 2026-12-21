@@ -45,6 +45,18 @@ variable "enable_nlb" {
   default     = false
 }
 
+variable "enable_prometheus_storage" {
+  description = "Persist 10 GiB of Prometheus data on gp3. Roughly $0.002/hour in Sydney for storage, plus provisioned performance."
+  type        = bool
+  default     = false
+}
+
+variable "enable_host_metrics" {
+  description = "Configure the Puppet host's private metrics proxy and permit access from EKS nodes."
+  type        = bool
+  default     = true
+}
+
 variable "alb_domain" {
   description = "DNS hostname for the ALB HTTPS listener."
   type        = string

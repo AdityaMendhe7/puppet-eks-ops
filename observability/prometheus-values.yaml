@@ -1,0 +1,102 @@
+server:
+  fullnameOverride: prometheus
+  retention: 6h
+  extraFlags:
+    - web.enable-lifecycle
+    - web.enable-remote-write-receiver
+  service:
+    servicePort: 9090
+  persistentVolume:
+    enabled: false
+    storageClass: observability-gp3
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 768Mi
+
+alertmanager:
+  enabled: false
+kube-state-metrics:
+  enabled: true
+  fullnameOverride: kube-state-metrics
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+prometheus-node-exporter:
+  enabled: true
+  hostNetwork: true
+  hostPID: true
+  resources:
+    requests:
+      cpu: 30m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+prometheus-pushgateway:
+  enabled: false
+
+scrapeConfigs:
+  prometheus:
+    enabled: false
+  kubernetes-api-servers:
+    enabled: false
+  kubernetes-nodes:
+    enabled: false
+  kubernetes-nodes-cadvisor:
+    enabled: false
+  kubernetes-service-endpoints:
+    enabled: false
+  kubernetes-service-endpoints-slow:
+    enabled: false
+  prometheus-pushgateway:
+    enabled: false
+  kubernetes-services:
+    enabled: false
+  kubernetes-pods:
+    enabled: false
+  kubernetes-pods-slow:
+    enabled: false
+
+serverFiles:
+  prometheus.yml:
+    scrape_configs:
+      - job_name: prometheus
+        static_configs:
+          - targets: ["localhost:9090"]
+      - job_name: kube-state-metrics
+        static_configs:
+          - targets: ["kube-state-metrics.monitoring.svc.cluster.local:8080"]
+  alerting_rules.yml:
+    groups:
+      - name: release-api
+        rules:
+          - alert: ReleaseApiHighErrorRate
+            expr: sum(rate(release_http_requests_total{http_status_code=~"5.."}[5m])) / clamp_min(sum(rate(release_http_requests_total[5m])), 0.001) > 0.05
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: Release API server error rate exceeds 5%
+          - alert: PodCrashLooping
+            expr: kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"} > 0
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: A pod container is in CrashLoopBackOff
+          - alert: NodeNotReady
+            expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: A Kubernetes node is not ready

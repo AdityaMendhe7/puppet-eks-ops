@@ -1,7 +1,9 @@
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY --chown=10001:10001 server.py /app/server.py
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+COPY --chown=10001:10001 server.py telemetry.py /app/
 USER 10001:10001
 EXPOSE 8080
 CMD ["python", "/app/server.py"]

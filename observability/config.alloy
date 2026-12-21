@@ -1,0 +1,102 @@
+discovery.kubernetes "release_endpoints" {
+  role = "endpoints"
+  namespaces {
+    names = ["release-ops"]
+  }
+}
+
+discovery.relabel "release_api" {
+  targets = discovery.kubernetes.release_endpoints.targets
+  rule {
+    source_labels = ["__meta_kubernetes_service_name"]
+    regex         = "release-api"
+    action        = "keep"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_endpoint_port_name"]
+    regex         = "http"
+    action        = "keep"
+  }
+  rule {
+    target_label = "job"
+    replacement  = "release-api-scrape"
+  }
+}
+
+prometheus.scrape "release_api" {
+  targets    = discovery.relabel.release_api.output
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+discovery.kubernetes "nodes" {
+  role = "node"
+}
+
+discovery.relabel "node_exporters" {
+  targets = discovery.kubernetes.nodes.targets
+  rule {
+    source_labels = ["__address__"]
+    regex         = "(.+):[0-9]+"
+    replacement   = "$1:9100"
+    target_label  = "__address__"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_node_name"]
+    target_label  = "node"
+  }
+  rule {
+    target_label = "job"
+    replacement  = "eks-node"
+  }
+}
+
+prometheus.scrape "eks_nodes" {
+  targets    = discovery.relabel.node_exporters.output
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+// BEGIN_HOST_METRICS
+prometheus.scrape "puppet_host" {
+  targets    = [{"__address__" = "__OPS_IP__:19100", "job" = "puppet-host"}]
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+// END_HOST_METRICS
+
+otelcol.receiver.otlp "apps" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  output {
+    metrics = [otelcol.processor.batch.apps.input]
+    traces  = [otelcol.processor.batch.apps.input]
+  }
+}
+
+otelcol.processor.batch "apps" {
+  output {
+    metrics = [otelcol.exporter.prometheus.apps.input]
+    traces  = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.prometheus "apps" {
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo.monitoring.svc.cluster.local:4317"
+    tls {
+      insecure = true
+    }
+  }
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus.monitoring.svc.cluster.local:9090/api/v1/write"
+  }
+}

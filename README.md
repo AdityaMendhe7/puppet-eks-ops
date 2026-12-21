@@ -302,7 +302,7 @@ Illustrative US East pricing in USD, excluding traffic, taxes and discounts. Che
 | Internal NLB | $0.0225 plus NLCU charges | `enable_nlb` defaults to false |
 | Existing NAT gateway | Hourly and per GB charges | Single gateway in the base infrastructure |
 
-The public ALB uses the operator CIDRs. Prefer ACM and HTTPS for any sustained use. The NLB stays in private subnets. Kubernetes controllers use separate IAM roles. CPU autoscaling uses resource metrics. A custom Prometheus metric is planned with the observability work in Phase 2.
+The public ALB uses the operator CIDRs. Prefer ACM and HTTPS for any sustained use. The NLB stays in private subnets. Kubernetes controllers use separate IAM roles. CPU autoscaling uses resource metrics.
 
 ### Phase 1 teardown
 
@@ -327,3 +327,100 @@ Local Terraform formatting and validation passed. The autoscaler and load balanc
 - Confirm the worker group, EC2 operations host, NAT gateway and associated Elastic IP are gone after full teardown.
 - Check EBS volumes, CloudWatch logs, ECR images and the separately managed state bucket for retained charges.
 - Review Cost Explorer after billing data arrives.
+
+## Phase 2 — Observability
+
+Grafana Alloy receives OpenTelemetry metrics and traces from the Release API and scrapes the API and EKS node exporters. Alloy writes metrics to Prometheus and traces to Tempo. Grafana provides the Release Operations dashboard and access to both data sources. Prometheus evaluates error-rate, crash-loop and node-readiness alert rules. Notification routing is not configured.
+
+```mermaid
+flowchart LR
+  API[Release API] -->|OTLP HTTP| Alloy[Grafana Alloy]
+  API -->|Prometheus scrape| Alloy
+  Nodes[EKS node exporters] -->|Scrape| Alloy
+  Ops[Puppet host exporter] -->|Private proxy| Alloy
+  Alloy -->|Remote write| Prom[Prometheus]
+  KSM[kube-state-metrics] -->|Scrape| Prom
+  Alloy -->|OTLP gRPC| Tempo[Tempo]
+  Grafana --> Prom
+  Grafana --> Tempo
+```
+
+The Puppet host keeps its exporter on localhost. A systemd socket proxy exposes port 19100 to the EKS cluster security group. Systems Manager reapplies the Puppet manifest every 30 minutes. Set `enable_host_metrics = false` to omit the association and ingress rule.
+
+### Install
+
+Use the existing Terraform state and EKS context. Install Helm 3, Python 3, OpenSSL, AWS CLI and kubectl. Check available node capacity first. The monitoring components require additional CPU and memory, and may need more workers. Review your instance quotas and costs before enabling Phase 1 scale-out.
+
+```bash
+terraform -chdir=infra fmt -check -recursive
+terraform -chdir=infra validate
+terraform -chdir=infra plan -out=phase2.tfplan
+# Review the plan before applying it
+terraform -chdir=infra apply phase2.tfplan
+bash scripts/install-phase2.sh
+```
+
+Deploy the new application image to enable OTLP. The GitHub Actions image workflow publishes the main commit when its AWS variables are configured. Use a checkout of that same commit for the manual build below. If the workflow published the tag, skip the build command.
+
+```bash
+REGION=$(terraform -chdir=infra output -raw region)
+ECR_URL=$(terraform -chdir=infra output -raw ecr_url)
+SHA=$(git rev-parse HEAD)
+aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "${ECR_URL%%/*}"
+# Run only if this tag is missing from ECR
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false --push -t "$ECR_URL:$SHA" app
+bash scripts/deploy.sh "$ECR_URL:$SHA"
+```
+
+The install script creates a random Grafana administrator password in the `grafana-admin` Kubernetes Secret. Grafana is internal and can be accessed through port forwarding.
+
+```bash
+kubectl -n monitoring get pods,svc
+kubectl -n release-ops rollout status deployment/release-api
+kubectl -n monitoring port-forward svc/grafana 3000:80
+# In another terminal, retrieve the password
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
+```
+
+Open [Grafana](http://localhost:3000) and sign in as `admin`. Open the Release Operations dashboard. In Explore, select Tempo and search for service `release-api` after generating API traffic.
+
+### Verify
+
+```bash
+kubectl -n monitoring get pods
+kubectl -n release-ops get hpa,pods
+kubectl -n monitoring port-forward svc/prometheus 9090:9090
+# In another terminal
+curl -fsS --get --data-urlencode 'query=release_http_requests_total' http://localhost:9090/api/v1/query
+curl -fsS --get --data-urlencode 'query=up{job="eks-node"}' http://localhost:9090/api/v1/query
+curl -fsS http://localhost:9090/api/v1/rules
+```
+
+Expect ready monitoring pods, request counter samples after an export interval, one healthy scrape per EKS node, and the three configured alert rules. If results are empty, check Alloy and application logs and generate requests. For the Puppet host, check `up{job="puppet-host"}` and the Systems Manager association execution status. If pods are pending, inspect `kubectl describe pod` for capacity or volume errors.
+
+### Storage and cost
+
+Prometheus retains up to six hours in an ephemeral volume by default. Tempo and Grafana also use ephemeral storage. To persist Prometheus, set `enable_prometheus_storage = true` in `infra/terraform.tfvars`, review and apply the plan, then rerun the install script. This adds the EBS CSI add-on and a 10 GiB encrypted gp3 volume. Budget roughly $0.002/hour for storage in Sydney, plus any provisioned performance charges. Check current [EBS pricing](https://aws.amazon.com/ebs/pricing/). Existing EKS, NAT and worker charges continue. Additional workers and load balancers remain separately controlled by Phase 1 options.
+
+### Phase 2 teardown
+
+Back up any data you need before uninstalling. The default command stops if it finds a Prometheus PVC. The explicit data deletion option removes the PVC and its backing volume under the configured Delete reclaim policy.
+
+```bash
+bash scripts/uninstall-phase2.sh
+# Only when you intend to delete stored metrics
+bash scripts/uninstall-phase2.sh --delete-data
+kubectl -n monitoring get pvc
+```
+
+If storage was enabled, set `enable_prometheus_storage = false` and review the Terraform plan after deleting the PVC. The monitoring namespace and storage class are left in place. Remove them if they are dedicated to this project. The Puppet proxy remains on the operations host until removed or the host is destroyed. To remove it from a retained host, first set `enable_host_metrics = false` and apply the reviewed Terraform plan, then run the following command.
+
+```bash
+aws ssm send-command \
+  --instance-ids "$(terraform -chdir=infra output -raw ops_instance_id)" \
+  --document-name AWS-RunShellScript \
+  --parameters 'commands=["systemctl disable --now node-exporter-proxy.socket; systemctl stop node-exporter-proxy.service || true; rm -f /etc/systemd/system/node-exporter-proxy.socket /etc/systemd/system/node-exporter-proxy.service; systemctl daemon-reload"]' \
+  --region "$(terraform -chdir=infra output -raw region)"
+```
+
+Check the command execution status in Systems Manager. For full infrastructure teardown, follow the Teardown instructions above and check the AWS cost checklist.
