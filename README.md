@@ -113,10 +113,12 @@ ECR_URL=$(terraform -chdir=infra output -raw ecr_url)
 SHA=$(git rev-parse HEAD)
 REGISTRY=${ECR_URL%%/*}
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
-docker build --platform linux/amd64 -t "$ECR_URL:$SHA" app
-docker push "$ECR_URL:$SHA"
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  --push -t "$ECR_URL:$SHA" app
 bash scripts/deploy.sh "$ECR_URL:$SHA"
 ```
+
+This example publishes a single Linux AMD64 image. The build disables attestations for this simple publishing path. For production, retain and verify provenance using a registry and deployment process that supports image indexes. If the tag already exists, use a new commit SHA because the repository has immutable tags.
 
 The ECR lifecycle policy retains the latest 30 images. Keep a record of deployed and rollback images and adjust retention before older releases expire.
 
