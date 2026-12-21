@@ -1,13 +1,37 @@
 # Puppet + EKS Operations Platform
 
-A production-oriented DevOps portfolio project: provision AWS infrastructure with Terraform, deliver a container through GitHub Actions and ECR, run it on EKS, and reconcile an EC2 operations host with Puppet.
+A DevOps portfolio platform that provisions private AWS infrastructure with Terraform, runs a containerized Release API on EKS, reconciles an EC2 operations host with Puppet, and collects metrics and traces with an open-source observability stack.
+
+## Project overview
+
+The Release API exposes health, readiness and metrics endpoints. Kubernetes manages its rolling deployments and CPU autoscaling. Puppet maintains the operations host and repairs configuration drift. Grafana Alloy collects application and node telemetry for Prometheus and Tempo, with dashboards in Grafana.
+
+- **Infrastructure** — Terraform provisions the VPC, EKS, ECR, IAM roles and private operations host.
+- **Delivery** — GitHub Actions builds the Docker image. Optional OIDC publishing pushes immutable commit tags to ECR. The verified deployment used a direct ECR push.
+- **Operations** — Puppet runs on a systemd timer, Kubernetes manages replicas, and Prometheus evaluates alert rules.
+- **Evidence** — The [live verification record](#live-verification-record) lists the checks performed on the Sydney development cluster.
+
+### Grafana dashboard
+
+The [Release Operations dashboard](observability/dashboards/release-ops.json) includes request rate, server error rate, p95 latency, HPA replicas, node CPU and memory, and Puppet host availability. The error-rate panel has no samples when no 5xx responses have been recorded. The [live verification record](#live-verification-record) confirms the dashboard was provisioned and telemetry was received.
+
+### Explore the code
+
+| Directory | What to inspect |
+| --- | --- |
+| [infra](infra) | Terraform networking, EKS, IAM, ECR and SSM |
+| [puppet](puppet) | Host configuration and private metrics proxy |
+| [app](app) | Release API, Dockerfile and OpenTelemetry instrumentation |
+| [k8s](k8s) | Deployment, probes, HPA and optional scaling resources |
+| [observability](observability) | Alloy configuration, Helm values, dashboards and alert rules |
+| [scripts](scripts) | Deployment, installation, verification and teardown |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   Dev[Developer] --> GH[GitHub Actions]
-  GH -->|OIDC + image push| ECR[Private ECR]
+  GH -->|Optional OIDC image push| ECR[Private ECR]
   Operator[Operator] -->|restricted API access| EKS[EKS control plane]
   EKS --> Nodes[Private managed nodes]
   Nodes -->|pull image| ECR
@@ -16,9 +40,16 @@ flowchart LR
   Ops --> Puppet[Puppet local catalog + systemd timer]
   Puppet --> Exporter[Local node exporter / auditd / chrony / journal policy]
   EKS --> Logs[CloudWatch control plane logs]
+  App -->|OTLP and metrics| Alloy[Grafana Alloy]
+  Nodes -->|Node metrics| Alloy
+  Exporter -->|Private metrics proxy| Alloy
+  Alloy -->|Remote write| Prom[Prometheus]
+  Alloy -->|Traces| Tempo[Tempo]
+  Grafana --> Prom
+  Grafana --> Tempo
 ```
 
-Two Availability Zones contain private subnets for workers and the operations host. A shared NAT gateway provides outbound access. The operations host has no inbound rules and is accessed through Systems Manager. Puppet owns its OS configuration; EKS manages worker lifecycle. The API is a small stateless release metadata service with health, readiness and Prometheus endpoints.
+Two Availability Zones contain private subnets for workers and the operations host. A shared NAT gateway provides outbound access. The operations host is accessed through Systems Manager and permits private metrics access from the EKS cluster security group. Puppet owns its OS configuration; EKS manages worker lifecycle.
 
 ## What is included
 
@@ -31,7 +62,7 @@ Two Availability Zones contain private subnets for workers and the operations ho
 | Operations | Deployment and rollback commands, drift exercise, troubleshooting and teardown below |
 | State | Optional versioned, encrypted S3 backend with native lock files |
 
-This is a portfolio reference architecture. A single NAT gateway and single operations host are cost conscious choices and introduce availability dependencies. The service is internal by default. Before a public production launch, add authenticated ingress, application telemetry collection and alert routing, network policies, recovery exercises, and organization specific security controls. The CloudWatch alarm has no notification action until you attach an SNS topic or other action.
+This is a portfolio reference architecture. A single NAT gateway and single operations host introduce availability dependencies. The service is internal by default. Before a public production launch, add authenticated ingress, alert routing, network policies, recovery exercises, and organization specific security controls. Monitoring storage is ephemeral by default. The CloudWatch alarm has no notification action until you attach an SNS topic or other action.
 
 ## Prerequisites
 
@@ -170,7 +201,7 @@ Check the AWS identity, region, EKS access entry and the operator's current publ
 
 ## Teardown
 
-If Phase 1 is installed, follow its teardown procedure below before deleting the namespace or cluster.
+If Phase 2 is installed, follow its teardown procedure first. Then follow the Phase 1 teardown procedure before deleting the namespace or cluster.
 
 Remove any additional Kubernetes resources that create AWS load balancers before destroying infrastructure. Review the destroy plan and confirm only the intended environment is targeted:
 
@@ -186,8 +217,8 @@ ECR repositories containing images cannot be destroyed by default. After confirm
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| 1 | Scaling and load balancing | Code ready for deployment verification |
-| 2 | OpenTelemetry, Alloy, Prometheus and Grafana | Planned |
+| 1 | Scaling and load balancing | Implemented, scaling controllers verified |
+| 2 | OpenTelemetry, Alloy, Prometheus, Grafana and Tempo | Deployed and verified |
 | 3 | WireGuard and private access | Planned |
 | 4 | Puppet roles, Linux hardening and Packer | Planned |
 | 5 | CodePipeline and CodeBuild | Planned |
@@ -319,7 +350,7 @@ Confirm AWS has deleted the load balancers. If workers are still above two, wait
 
 ### Verification limits
 
-Local Terraform formatting and validation passed. The autoscaler and load balancer controller charts rendered locally with example values. Shell syntax and the new YAML files were also checked. AWS provisioning, Helm installation, load balancing and live scaling still require verification in your account. The verification outputs above describe expected results.
+Terraform formatting and validation passed. The autoscaler and load balancer controller charts rendered locally with example values. The development cluster's scaling controllers and Phase 2 monitoring were checked live. Optional load balancers and node scale-out require separate verification when enabled. The commands above describe the checks to run in another environment.
 
 ### Final cost check
 
@@ -383,8 +414,6 @@ kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-passwor
 ```
 
 Open [Grafana](http://localhost:3000) and sign in as `admin`. Open the Release Operations dashboard. In Explore, select Tempo and search for service `release-api` after generating API traffic.
-
-### Verify
 
 ### Live verification record
 
