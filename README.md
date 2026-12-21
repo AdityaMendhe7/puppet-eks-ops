@@ -180,14 +180,6 @@ terraform -chdir=infra apply destroy.tfplan
 
 ECR repositories containing images cannot be destroyed by default. After confirming the repository is disposable, delete its images or repository explicitly, then recreate the destroy plan. The state bucket is separate and protected by `prevent_destroy`; retain it until its state and versions have been safely retired. Check AWS billing and remaining resources after teardown.
 
-## Resume and interview notes
-
-After deploying and demonstrating the system, describe the work accurately:
-
-> Built a Terraform provisioned AWS EKS platform with private worker nodes, an OIDC authenticated ECR delivery pipeline, and Puppet driven EC2 configuration reconciliation. Implemented Kubernetes rolling deployments, health probes, resource controls and rollback runbooks.
-
-Be ready to explain why Puppet manages the host while Kubernetes manages containers, how the OIDC trust is scoped, how a failed rollout is diagnosed, and how you would replace the shared NAT and single host for higher availability.
-
 ## Phase roadmap
 
 | Phase | Scope | Status |
