@@ -480,3 +480,18 @@ aws ssm send-command \
 ```
 
 Check the command execution status in Systems Manager. For full infrastructure teardown, follow the Teardown instructions above and check the AWS cost checklist.
+
+
+## Teardown verification — 2026-12-22
+
+The project infrastructure was destroyed using the reviewed Terraform plan.
+
+~~~text
+Apply complete! Resources: 0 added, 0 changed, 44 destroyed.
+~~~
+
+Follow-up AWS checks found no EKS clusters, project VPCs, active project NAT gateways, project Elastic IPs, project volumes, project log groups or project alarms in Sydney. The Terraform state contained no managed AWS resources after teardown.
+
+Cost Explorer showed EKS, EC2 Other, EC2 compute and ECR as the largest estimated month-to-date usage charges. Credits offset much of the recorded usage. Billing data can lag deletion.
+
+Unrelated model artifacts, container images and Terraform state were retained for review. The current credentials could not inspect all regions or Savings Plans. Account-wide zero billing has not been verified.
